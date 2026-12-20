@@ -1,0 +1,36 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0.0",
+	"FriendlyName": "Isrion Face",
+	"Description": "Face materials, eye blink presets (0..10 activity scale & custom states), text/audio lip-sync profiles, and embedded UE 5.9 AI Assistant / MCP Agent Skill (isrion-face-rig) for Tripo 3D characters.",
+	"Category": "Animation",
+	"CreatedBy": "Isrion Team",
+	"CreatedByURL": "https://github.com/Mmitekk",
+	"DocsURL": "https://github.com/Mmitekk/IsrionFace",
+	"MarketplaceURL": "",
+	"SupportURL": "https://github.com/Mmitekk/IsrionFace/tree/main/Skills/isrion-face-rig",
+	"EngineVersion": "5.9.0",
+	"CanContainContent": true,
+	"IsBetaVersion": false,
+	"IsExperimentalVersion": false,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "IsrionFace",
+			"Type": "Runtime",
+			"LoadingPhase": "Default",
+			"PlatformAllowList": [
+				"Win64"
+			]
+		},
+		{
+			"Name": "IsrionFaceEditor",
+			"Type": "Editor",
+			"LoadingPhase": "Default",
+			"PlatformAllowList": [
+				"Win64"
+			]
+		}
+	]
+}

@@ -1,0 +1,84 @@
+---
+name: isrion-face-rig
+description: Добавляет базовую лицевую анимацию (моргание Вариант C, 3D альфа-ресницы вместо плоских пластин Tripo, чистый разрез губ, полость рта, верхние/нижние зубы с дёснами, язык и 9 Morph Targets для моргания и липсинка) любому Tripo-персонажу в проекте UE 5.9 KingdomOfIsrion с автоматической привязкой материалов и профиля плагина IsrionFace. Применять при запросах «сделай лицо / моргание / липсинк / ресницы / зубы для <персонажа>», «подготовь лицо Tripo-модели», «добавь морфы лица», «isrion-face-rig».
+---
+
+# Isrion Face Rig — конвейер подготовки лица Tripo-персонажа (UE 5.9 + Blender 5.3 + IsrionFace)
+
+Этот скилл автоматизирует то, что невозможно надёжно сделать вслепую без визуальной проверки: индивидуальную хирургию лица конкретного монолитного Tripo-персонажа (очистку скрытого внутреннего кармана рта Tripo, зашивку микро-дырок кожи, замену грубых пластин ресниц на 3D-ленты с альфа-волосками, чистый разрез губ, вставку зубов/дёсен/языка, запекание 9 морфов и визуальную макро-приёмку), с последующим импортом в UE 5.9 и подключением к плагину **IsrionFace** (`/IsrionFace/`).
+
+## Окружение проекта и интеграция с UE 5.9 AI Assistant / MCP
+- Репозиторий плагина и скилла: `https://github.com/Mmitekk/IsrionFace` (папка `Skills/isrion-face-rig`, обновляется в 1 клик кнопкой **«Обновить скилл из репозитория»** в панели `Tools -> Isrion Face`).
+- Проект UE 5.9: `C:\UE\KingdomOfIsrion\KingdomOfIsrion.uproject`
+- Внутри **UE 5.9 AI Assistant** этот скилл зарегистрирован автоматически как `IsrionFaceRigSkill` (через `Plugins/IsrionFace/Content/Python/init_unreal.py`): выполняйте операции UE напрямую в Python редактора, а Blender вызывайте через `subprocess`.
+- Для внешних AI-агентов: MCP-сервер редактора `http://127.0.0.1:8002/mcp` (скрипт `<SKILL_DIR>/scripts/ue_mcp_client.py`).
+- Blender: `I:\SteamLibrary\steamapps\common\Blender\blender.exe` (5.3.x).
+- Плагин настройки и рантайма: `Plugins/IsrionFace` (мастер-материалы и текстуры в `/IsrionFace/Materials/` и `/IsrionFace/Textures/`).
+
+## Стандартные 9 Morph Targets (совместимы с `UIsrionFaceComponent`)
+- Глаза (Вариант C — монолитная инвагинация + синхронное скольжение/изгиб 3D-ресниц):
+  - `eyeBlinkLeft`, `eyeBlinkRight`, `eyeBlinkBoth`
+- Липсинк и мимика:
+  - `jawOpen` (звуки А/Я/A)
+  - `viseme_O` (звуки О/Ё/У/Ю/O/U/W)
+  - `viseme_E` (звуки Е/Э/И/Ы/Й/E/I/Y)
+  - `viseme_PP` (звуки П/Б/М/P/B/M)
+  - `viseme_FF` (звуки Ф/В/F/V)
+  - `mouthSmile` (улыбка / эмоция)
+
+## Стандартные слоты материалов лица (подхватываются плагином `IsrionFace`)
+- `M_IsrionFace_Eyelashes` → `/IsrionFace/Materials/M_IsrionFace_Eyelashes`
+- `M_IsrionFace_Teeth` → `/IsrionFace/Materials/M_IsrionFace_Teeth`
+- `M_IsrionFace_MouthInterior` → `/IsrionFace/Materials/M_IsrionFace_MouthInterior`
+- `M_IsrionFace_InnerLip` → `/IsrionFace/Materials/M_IsrionFace_InnerLip`
+- `M_IsrionFace_Tongue` → `/IsrionFace/Materials/M_IsrionFace_Tongue`
+
+---
+
+## Пошаговый алгоритм работы
+
+### Шаг 1. Экспорт исходного меша и текстуры из UE 5.9 через MCP
+1. Определите целевой ассет персонажа:
+   - Если это **уже зариганный `USkeletalMesh`** из `IsrionAutoRig` (56-костный скелет `head`, `pelvis`, одежда/ткань) — экспортируйте его в FBX **вместе со скелетом и skin weights** (`AssetExportTask`). Скрипт `build_face_rig.py` сохранит всю исходную арматуру и веса тела, а новые вершины (ресницы, рот, зубы, язык) автоматически привяжет `1.0` к кости `head`!
+   - Если это **сырой `UStaticMesh` из `/Game/TripoModels/...` с включённым Nanite**: **НИКОГДА** не экспортируйте Nanite Fallback (в нём всего ~4k треугольников и рваные глаза!). Сначала продублируйте во временный ассет, выключите `nanite_settings.enabled = False` через `StaticMeshEditorSubsystem.set_nanite_settings(..., apply_changes=True)`, экспортируйте полный HiRes (~40–50k tris) FBX + `BaseColorTex.png`, затем удалите временный дубликат.
+
+### Шаг 2. Снятие координатной сетки лица (`scripts/inspect_face_grid.py`)
+Запустите:
+```powershell
+& "I:\SteamLibrary\steamapps\common\Blender\blender.exe" --background --python "<SKILL_DIR>\scripts\inspect_face_grid.py" -- --fbx "<path_to_fbx>" --tex "<path_to_basecolor.png>" --out "<work_dir>"
+```
+Скрипт:
+- Определит, уже зариганный это меш (со скелетом) или сырой StaticMesh (для сырого — отмасштабирует к целевому росту, по умолчанию `1.70 м`, если не указано `--keep-scale`).
+- Отрендерит ортографический анфас `face_front_grid.png` с 2-мм и 1-см координатной сеткой + профиль `face_side.png` + макро-вид правого глаза `eye_macro_34.png`.
+- **ОБЯЗАТЕЛЬНО** откройте `face_front_grid.png` и `eye_macro_34.png` инструментом `read_file` и глазами снимите точные координаты для JSON-конфига:
+  - `eye_r` (левый на картинке, `-X`): `x_min`, `x_max`, `z_top`, `z_bot`, `z_out`, `z_in`
+  - `eye_l` (правый на картинке, `+X`): `x_min`, `x_max`, `z_top`, `z_bot`, `z_out`, `z_in`
+  - `mouth`: `x_min`, `x_max`, `z_seam` (линия смыкания губ), `jaw_pivot`
+  - `eyelash_mode`: `"replace_cards"` (для женских/выразительных персонажей или если у Tripo плоские дуги ресниц) или `"tuck_only"` (для мужских персонажей без длинных ресниц).
+
+### Шаг 3. Сборка лица в Blender (`scripts/build_face_rig.py`)
+Запишите `face_config.json` в рабочую папку и запустите:
+```powershell
+& "I:\SteamLibrary\steamapps\common\Blender\blender.exe" --background --python "<SKILL_DIR>\scripts\build_face_rig.py" -- --config "<work_dir>\face_config.json"
+```
+Скрипт выполнит:
+1. Поиск и аккуратное утапливание плоских дуг ресниц Tripo заподлицо в кожу века (0 дырок) + зашивку мелких 3–5-вершинных дырок кожи около глаз с копированием UV с соседа.
+2. Построение 4 гладких изогнутых 3D-лент альфа-ресниц (если `eyelash_mode == "replace_cards"`).
+3. Хирургическую зачистку скрытого внутреннего кармана рта Tripo строго позади наружной поверхности губ (`c.y > y_out + thresh` с двумя порогами: `3.6 мм` по основному объёму ниже ноздрей и `1.9 мм` на узкой полосе нижней губы против внутренних лоскутов).
+4. Двойной бисект по кривой `lip_seam_z(x)` → выделение единственного главного контура губ → экструзия 4 гладких колец `MouthBag` → 10 верхних + 10 нижних скульптурных зубов с UV эмали/дёсен + объёмный 3D-язык.
+5. Запекание всех 9 Morph Targets (`jawOpen`, `viseme_O`, `viseme_E`, `viseme_PP`, `viseme_FF`, `mouthSmile`, `eyeBlinkLeft`, `eyeBlinkRight`, `eyeBlinkBoth`).
+6. Экспорт FBX с сохранением исходной арматуры/весов (или созданием минимальной `root -> head` для статики) + рендер 4 контрольных макро-кадров: `verify_open.png`, `verify_eye_34.png`, `verify_blink_open.png`, `verify_mouth_macro.png`.
+
+### Шаг 4. Обязательная визуальная приёмка макро-рендеров (КРИТИЧНО!)
+Откройте все 4 `verify_*.png` через `read_file` и проверьте:
+- [ ] **Глаза открыты (`verify_open.png`, `verify_eye_34.png`)**: нет чёрных дырок в уголках глаз / у переносицы, ресницы плавно идут по контуру века без плоских дуг Tripo.
+- [ ] **Моргание (`verify_blink_open.png`)**: оба глаза полностью закрываются, ресницы опускаются вместе с веком без клиппинга.
+- [ ] **Рот макро (`verify_mouth_macro.png`)**: нет рваных бежевых столбов внутри рта, нет диагонального розового лоскута перед нижними зубами, нет чёрных дырок под ноздрями, видны оба ряда зубов и язык.
+Если замечен любой дефект — скорректируйте пороги/координаты в `face_config.json` (`lower_flap_thresh`, `cavity_z_max`, `eye_r/eye_l`) и перегоните Шаг 3 (занимает ~15 секунд) до 100% чистых рендеров.
+
+### Шаг 5. Импорт в UE 5.9 и подключение к плагину `IsrionFace`
+1. Импортируйте готовый FBX в UE 5.9 с `import_morph_targets = True` и указанием исходного `USkeleton` (если персонаж уже зариган в `IsrionAutoRig`).
+2. Вызовите библиотеку плагина `IsrionFace` (или откройте панель `Tools -> Isrion Face` консольной командой `IsrionFace.OpenPanel <SKMPath>`):
+   - Автоматически создайте персональные `MI_<Имя>_Eyelashes`, `MI_<Имя>_Teeth`, `MI_<Имя>_MouthInterior`, `MI_<Имя>_InnerLip`, `MI_<Имя>_Tongue` от мастер-материалов `/IsrionFace/Materials/*` и назначьте их на соответствующие слоты `USkeletalMesh`.
+   - Создайте профиль лица `DA_<Имя>_FaceProfile` (`UIsrionFaceProfileAsset`) с выбранным пресетом глаз по умолчанию, параметрами моргания и липсинка.
+3. Проверьте результат живым рендером `SceneCapture2D` на кадре открытых глаз и кадре `eyeBlinkBoth=1.0, jawOpen=0.90`.
