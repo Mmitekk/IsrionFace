@@ -36,6 +36,8 @@
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformMisc.h"
 #include "Engine/Engine.h"
+#include "JsonObjectConverter.h"
+#include "Misc/Crc.h"
 
 namespace
 {
@@ -1017,5 +1019,242 @@ bool UIsrionFaceAssetFactory::UpdateSkillFromRepository(FString* OutReport)
 
 	if (OutReport) { *OutReport = Report; }
 	UE_LOG(LogIsrionFaceEditor, Log, TEXT("[IsrionFace] UpdateSkillFromRepository:\n%s"), *Report);
+	return true;
+}
+
+FString UIsrionFaceAssetFactory::GetBackupRootDirectory()
+{
+	return FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("IsrionFace")));
+}
+
+FString UIsrionFaceAssetFactory::GetCharacterBackupFilePath(USkeletalMesh* Mesh)
+{
+	if (!Mesh)
+	{
+		return FString();
+	}
+	const FString MeshPath = Mesh->GetPathName();
+	const uint32 PathHash = FCrc::StrCrc32(*MeshPath);
+	const FString FileName = FString::Printf(TEXT("%s_%08X.face.json"), *Mesh->GetName(), PathHash);
+	return FPaths::Combine(GetBackupRootDirectory(), FileName);
+}
+
+FString UIsrionFaceAssetFactory::GetGlobalSettingsBackupFilePath()
+{
+	return FPaths::Combine(GetBackupRootDirectory(), TEXT("GlobalSettings.isrionface.json"));
+}
+
+bool UIsrionFaceAssetFactory::HasCharacterBackup(USkeletalMesh* Mesh)
+{
+	const FString Path = GetCharacterBackupFilePath(Mesh);
+	return !Path.IsEmpty() && FPaths::FileExists(Path);
+}
+
+bool UIsrionFaceAssetFactory::HasGlobalSettingsBackup()
+{
+	return FPaths::FileExists(GetGlobalSettingsBackupFilePath());
+}
+
+bool UIsrionFaceAssetFactory::SaveCharacterBackup(USkeletalMesh* Mesh, const FIsrionFaceCharacterBackupData& Data, FString* OutMessage)
+{
+	if (!Mesh)
+	{
+		if (OutMessage) { *OutMessage = TEXT("Сначала выберите SkeletalMesh персонажа."); }
+		return false;
+	}
+
+	FIsrionFaceCharacterBackupData Copy = Data;
+	Copy.SchemaVersion = 1;
+	Copy.SavedAtUtc = FDateTime::UtcNow().ToIso8601();
+	Copy.TargetMeshPath = Mesh->GetPathName();
+
+	FString JsonStr;
+	if (!FJsonObjectConverter::UStructToJsonObjectString(Copy, JsonStr, 0, 0, 0, nullptr, true))
+	{
+		if (OutMessage) { *OutMessage = TEXT("Не удалось сериализовать настройки персонажа в JSON."); }
+		return false;
+	}
+
+	const FString RootDir = GetBackupRootDirectory();
+	const FString SnapDir = FPaths::Combine(RootDir, TEXT("Backups"));
+	IFileManager::Get().MakeDirectory(*RootDir, true);
+	IFileManager::Get().MakeDirectory(*SnapDir, true);
+
+	const FString MainPath = GetCharacterBackupFilePath(Mesh);
+	const FString Stamp = FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S"));
+	const FString SnapPath = FPaths::Combine(SnapDir, FString::Printf(TEXT("%s_%s.face.json"), *Mesh->GetName(), *Stamp));
+
+	const bool bSavedMain = FFileHelper::SaveStringToFile(JsonStr, *MainPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	FFileHelper::SaveStringToFile(JsonStr, *SnapPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+
+	if (!bSavedMain)
+	{
+		if (OutMessage) { *OutMessage = FString::Printf(TEXT("Ошибка записи файла бэкапа: %s"), *MainPath); }
+		return false;
+	}
+
+	const FString Msg = FString::Printf(TEXT("Бэкап персонажа сохранён: %s (+ снимок в Backups/)"), *MainPath);
+	if (OutMessage) { *OutMessage = Msg; }
+	UE_LOG(LogIsrionFaceEditor, Log, TEXT("[IsrionFace] %s"), *Msg);
+	return true;
+}
+
+bool UIsrionFaceAssetFactory::LoadCharacterBackup(USkeletalMesh* Mesh, FIsrionFaceCharacterBackupData& OutData, FString* OutMessage)
+{
+	const FString MainPath = GetCharacterBackupFilePath(Mesh);
+	if (MainPath.IsEmpty() || !FPaths::FileExists(MainPath))
+	{
+		if (OutMessage) { *OutMessage = TEXT("Сохранённый JSON-бэкап для этого персонажа не найден."); }
+		return false;
+	}
+
+	FString JsonStr;
+	if (!FFileHelper::LoadFileToString(JsonStr, *MainPath))
+	{
+		if (OutMessage) { *OutMessage = FString::Printf(TEXT("Не удалось прочитать файл бэкапа: %s"), *MainPath); }
+		return false;
+	}
+
+	FIsrionFaceCharacterBackupData Loaded;
+	if (!FJsonObjectConverter::JsonObjectStringToUStruct(JsonStr, &Loaded, 0, 0))
+	{
+		if (OutMessage) { *OutMessage = FString::Printf(TEXT("Ошибка разбора JSON-бэкапа: %s"), *MainPath); }
+		return false;
+	}
+
+	OutData = Loaded;
+	const FString Msg = FString::Printf(TEXT("Бэкап персонажа загружен из %s (от %s)"), *MainPath, *Loaded.SavedAtUtc);
+	if (OutMessage) { *OutMessage = Msg; }
+	UE_LOG(LogIsrionFaceEditor, Log, TEXT("[IsrionFace] %s"), *Msg);
+	return true;
+}
+
+bool UIsrionFaceAssetFactory::SaveGlobalSettingsBackup(FString* OutMessage)
+{
+	const UIsrionFaceSettings* Settings = UIsrionFaceSettings::Get();
+	if (!Settings)
+	{
+		if (OutMessage) { *OutMessage = TEXT("Не удалось получить UIsrionFaceSettings."); }
+		return false;
+	}
+
+	FIsrionFaceGlobalSettingsBackupData Data;
+	Data.SchemaVersion = 1;
+	Data.SavedAtUtc = FDateTime::UtcNow().ToIso8601();
+	Data.DefaultEyePresetName = Settings->DefaultEyePresetName;
+	Data.EyeStatePresets = Settings->EyeStatePresets;
+	Data.ActivityClosedThreshold = Settings->ActivityClosedThreshold;
+	Data.ActivityLevel1IntervalSec = Settings->ActivityLevel1IntervalSec;
+	Data.ActivityLevel5IntervalSec = Settings->ActivityLevel5IntervalSec;
+	Data.ActivityLevel10IntervalSec = Settings->ActivityLevel10IntervalSec;
+	Data.LipSyncLetterRules = Settings->LipSyncLetterRules;
+	Data.DefaultCharsPerSecond = Settings->DefaultCharsPerSecond;
+	Data.SkillRepositoryUrl = Settings->SkillRepositoryUrl;
+	Data.SkillRepositoryBranch = Settings->SkillRepositoryBranch;
+	Data.SkillRelativePathInRepo = Settings->SkillRelativePathInRepo;
+	Data.LocalSkillRepoPath = Settings->LocalSkillRepoPath;
+	Data.bSyncToGlobalAgentSkills = Settings->bSyncToGlobalAgentSkills;
+
+	FString JsonStr;
+	if (!FJsonObjectConverter::UStructToJsonObjectString(Data, JsonStr, 0, 0, 0, nullptr, true))
+	{
+		if (OutMessage) { *OutMessage = TEXT("Не удалось сериализовать глобальные настройки в JSON."); }
+		return false;
+	}
+
+	const FString RootDir = GetBackupRootDirectory();
+	const FString SnapDir = FPaths::Combine(RootDir, TEXT("Backups"));
+	IFileManager::Get().MakeDirectory(*RootDir, true);
+	IFileManager::Get().MakeDirectory(*SnapDir, true);
+
+	const FString MainPath = GetGlobalSettingsBackupFilePath();
+	const FString Stamp = FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S"));
+	const FString SnapPath = FPaths::Combine(SnapDir, FString::Printf(TEXT("GlobalSettings_%s.isrionface.json"), *Stamp));
+
+	const bool bSaved = FFileHelper::SaveStringToFile(JsonStr, *MainPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	FFileHelper::SaveStringToFile(JsonStr, *SnapPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+
+	if (!bSaved)
+	{
+		if (OutMessage) { *OutMessage = FString::Printf(TEXT("Ошибка записи глобального бэкапа: %s"), *MainPath); }
+		return false;
+	}
+
+	const FString Msg = FString::Printf(
+		TEXT("Глобальный бэкап сохранён (%d пресетов глаз, %d правил букв): %s"),
+		Data.EyeStatePresets.Num(), Data.LipSyncLetterRules.Num(), *MainPath);
+	if (OutMessage) { *OutMessage = Msg; }
+	UE_LOG(LogIsrionFaceEditor, Log, TEXT("[IsrionFace] %s"), *Msg);
+	return true;
+}
+
+bool UIsrionFaceAssetFactory::RestoreGlobalSettingsBackup(FString* OutMessage)
+{
+	const FString MainPath = GetGlobalSettingsBackupFilePath();
+	if (!FPaths::FileExists(MainPath))
+	{
+		if (OutMessage) { *OutMessage = TEXT("Файл бэкапа глобальных настроек не найден."); }
+		return false;
+	}
+
+	FString JsonStr;
+	if (!FFileHelper::LoadFileToString(JsonStr, *MainPath))
+	{
+		if (OutMessage) { *OutMessage = FString::Printf(TEXT("Не удалось прочитать: %s"), *MainPath); }
+		return false;
+	}
+
+	FIsrionFaceGlobalSettingsBackupData Loaded;
+	if (!FJsonObjectConverter::JsonObjectStringToUStruct(JsonStr, &Loaded, 0, 0))
+	{
+		if (OutMessage) { *OutMessage = FString::Printf(TEXT("Ошибка разбора JSON: %s"), *MainPath); }
+		return false;
+	}
+
+	UIsrionFaceSettings* MutableSettings = GetMutableDefault<UIsrionFaceSettings>();
+	if (!MutableSettings)
+	{
+		if (OutMessage) { *OutMessage = TEXT("Не удалось получить изменяемый UIsrionFaceSettings."); }
+		return false;
+	}
+
+	MutableSettings->Modify();
+	MutableSettings->DefaultEyePresetName = Loaded.DefaultEyePresetName;
+	if (Loaded.EyeStatePresets.Num() > 0)
+	{
+		MutableSettings->EyeStatePresets = Loaded.EyeStatePresets;
+	}
+	MutableSettings->ActivityClosedThreshold = Loaded.ActivityClosedThreshold;
+	MutableSettings->ActivityLevel1IntervalSec = Loaded.ActivityLevel1IntervalSec;
+	MutableSettings->ActivityLevel5IntervalSec = Loaded.ActivityLevel5IntervalSec;
+	MutableSettings->ActivityLevel10IntervalSec = Loaded.ActivityLevel10IntervalSec;
+	if (Loaded.LipSyncLetterRules.Num() > 0)
+	{
+		MutableSettings->LipSyncLetterRules = Loaded.LipSyncLetterRules;
+	}
+	MutableSettings->DefaultCharsPerSecond = Loaded.DefaultCharsPerSecond;
+	if (!Loaded.SkillRepositoryUrl.IsEmpty())
+	{
+		MutableSettings->SkillRepositoryUrl = Loaded.SkillRepositoryUrl;
+	}
+	if (!Loaded.SkillRepositoryBranch.IsEmpty())
+	{
+		MutableSettings->SkillRepositoryBranch = Loaded.SkillRepositoryBranch;
+	}
+	if (!Loaded.SkillRelativePathInRepo.IsEmpty())
+	{
+		MutableSettings->SkillRelativePathInRepo = Loaded.SkillRelativePathInRepo;
+	}
+	MutableSettings->LocalSkillRepoPath = Loaded.LocalSkillRepoPath;
+	MutableSettings->bSyncToGlobalAgentSkills = Loaded.bSyncToGlobalAgentSkills;
+
+	MutableSettings->TryUpdateDefaultConfigFile();
+	MutableSettings->SaveConfig();
+
+	const FString Msg = FString::Printf(
+		TEXT("Глобальные настройки восстановлены из бэкапа (%d пресетов, %d правил букв, от %s)."),
+		MutableSettings->EyeStatePresets.Num(), MutableSettings->LipSyncLetterRules.Num(), *Loaded.SavedAtUtc);
+	if (OutMessage) { *OutMessage = Msg; }
+	UE_LOG(LogIsrionFaceEditor, Log, TEXT("[IsrionFace] %s"), *Msg);
 	return true;
 }

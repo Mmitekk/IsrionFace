@@ -78,4 +78,9 @@ private:
 	FReply OnSaveProfileClicked();
 	FReply OnUpdateSkillClicked();
 	FReply OnOpenSkillFolderClicked();
+	FReply OnSaveCharacterBackupClicked();
+	FReply OnLoadCharacterBackupClicked();
+	FReply OnSaveGlobalBackupClicked();
+	FReply OnRestoreGlobalBackupClicked();
+	FReply OnOpenBackupFolderClicked();
 };

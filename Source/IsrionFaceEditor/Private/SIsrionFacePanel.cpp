@@ -24,6 +24,7 @@
 #include "Widgets/Notifications/SNotificationList.h"
 #include "Styling/AppStyle.h"
 #include "HAL/PlatformProcess.h"
+#include "HAL/FileManager.h"
 
 #define LOCTEXT_NAMESPACE "SIsrionFacePanel"
 
@@ -429,6 +430,80 @@ void SIsrionFacePanel::Construct(const FArguments& InArgs)
 				]
 			]
 
+			// 7. Бэкап и восстановление (JSON — по единому стандарту с IsrionCloth / IsrionAutoRig)
+			+ SVerticalBox::Slot()
+			.AutoHeight()
+			.Padding(0.0f, 6.0f)
+			[
+				SNew(SBorder)
+				.BorderImage(FAppStyle::GetBrush("ToolPanel.GroupBorder"))
+				.Padding(8.0f)
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+					[
+						SNew(STextBlock)
+						.Text(LOCTEXT("SecBackup", "7. Бэкап и восстановление (Saved/IsrionFace/*.json)"))
+						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
+					]
+
+					// Строка 1: Бэкап/Загрузка текущего персонажа
+					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 2.0f)
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(0.5f).Padding(0.0f, 0.0f, 3.0f, 0.0f)
+						[
+							SNew(SButton)
+							.HAlign(HAlign_Center)
+							.Text(LOCTEXT("BtnSaveCharBackup", "Сохранить бэкап персонажа (JSON)"))
+							.ToolTipText(LOCTEXT("TipSaveCharBackup", "Сохраняет материалы, пресет глаз и настройки липсинка текущего персонажа в Saved/IsrionFace/<Mesh>.face.json и создаёт снимок с датой в Backups/"))
+							.OnClicked(this, &SIsrionFacePanel::OnSaveCharacterBackupClicked)
+						]
+						+ SHorizontalBox::Slot().FillWidth(0.5f).Padding(3.0f, 0.0f, 0.0f, 0.0f)
+						[
+							SNew(SButton)
+							.HAlign(HAlign_Center)
+							.IsEnabled_Lambda([this]() { return UIsrionFaceAssetFactory::HasCharacterBackup(TargetMesh.Get()); })
+							.Text(LOCTEXT("BtnLoadCharBackup", "Загрузить бэкап персонажа"))
+							.ToolTipText(LOCTEXT("TipLoadCharBackup", "Загружает ранее сохранённый JSON-бэкап материалов, глаз и липсинка для выбранного персонажа"))
+							.OnClicked(this, &SIsrionFacePanel::OnLoadCharacterBackupClicked)
+						]
+					]
+
+					// Строка 2: Бэкап/Восстановление глобальных настроек (Project Settings)
+					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 2.0f)
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(0.5f).Padding(0.0f, 0.0f, 3.0f, 0.0f)
+						[
+							SNew(SButton)
+							.HAlign(HAlign_Center)
+							.Text(LOCTEXT("BtnSaveGlobalBackup", "Бэкап глобальных настроек"))
+							.ToolTipText(LOCTEXT("TipSaveGlobalBackup", "Сохраняет все глобальные пресеты/реакции глаз, шкалу 0..10 и таблицу букв липсинка из Project Settings в JSON (+ снимок с датой)"))
+							.OnClicked(this, &SIsrionFacePanel::OnSaveGlobalBackupClicked)
+						]
+						+ SHorizontalBox::Slot().FillWidth(0.5f).Padding(3.0f, 0.0f, 0.0f, 0.0f)
+						[
+							SNew(SButton)
+							.HAlign(HAlign_Center)
+							.IsEnabled_Lambda([]() { return UIsrionFaceAssetFactory::HasGlobalSettingsBackup(); })
+							.Text(LOCTEXT("BtnRestoreGlobalBackup", "Восстановить глобальные"))
+							.ToolTipText(LOCTEXT("TipRestoreGlobalBackup", "Восстанавливает пресеты глаз, шкалу 0..10 и таблицу букв в Project Settings -> Isrion Face из Saved/IsrionFace/GlobalSettings.isrionface.json"))
+							.OnClicked(this, &SIsrionFacePanel::OnRestoreGlobalBackupClicked)
+						]
+					]
+
+					// Строка 3: Открыть папку бэкапов
+					+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 0.0f)
+					[
+						SNew(SButton)
+						.HAlign(HAlign_Center)
+						.Text(LOCTEXT("BtnOpenBackupsDir", "Открыть папку бэкапов (Saved/IsrionFace)"))
+						.OnClicked(this, &SIsrionFacePanel::OnOpenBackupFolderClicked)
+					]
+				]
+			]
+
 			// Главная кнопка сохранения профиля
 			+ SVerticalBox::Slot()
 			.AutoHeight()
@@ -756,6 +831,104 @@ FReply SIsrionFacePanel::OnOpenSkillFolderClicked()
 {
 	const FString SkillDir = UIsrionFaceAssetFactory::GetPluginSkillDirectory();
 	FPlatformProcess::ExploreFolder(*SkillDir);
+	return FReply::Handled();
+}
+
+FReply SIsrionFacePanel::OnSaveCharacterBackupClicked()
+{
+	USkeletalMesh* Mesh = TargetMesh.Get();
+	if (!Mesh)
+	{
+		ShowFaceToast(TEXT("Сначала выберите SkeletalMesh персонажа."), false);
+		return FReply::Handled();
+	}
+
+	FIsrionFaceCharacterBackupData Data;
+	Data.TargetMeshPath = Mesh->GetPathName();
+	Data.ProfilePath = ActiveProfile.IsValid() ? ActiveProfile->GetPathName() : FString();
+	Data.DefaultEyePresetName = SelectedEyePreset;
+	Data.DefaultEyeActivityLevel = DefaultEyeActivityLevel;
+	Data.CharacterBlinkFrequencyMultiplier = CharBlinkFreqMul;
+	Data.CharacterBlinkSpeedMultiplier = CharBlinkSpeedMul;
+	Data.CharacterBaseEyelidOffset = CharBaseCloseOffset;
+	Data.MaterialSettings = MaterialSettings;
+	Data.LipSyncSettings = LipSyncSettings;
+	if (ActiveProfile.IsValid())
+	{
+		Data.MorphMapping = ActiveProfile->MorphMapping;
+		Data.LODSettings = ActiveProfile->LODSettings;
+	}
+
+	FString Msg;
+	const bool bOk = UIsrionFaceAssetFactory::SaveCharacterBackup(Mesh, Data, &Msg);
+	StatusMessage = Msg;
+	ShowFaceToast(bOk ? TEXT("Бэкап персонажа сохранён в JSON!") : Msg, bOk);
+	return FReply::Handled();
+}
+
+FReply SIsrionFacePanel::OnLoadCharacterBackupClicked()
+{
+	USkeletalMesh* Mesh = TargetMesh.Get();
+	if (!Mesh)
+	{
+		ShowFaceToast(TEXT("Сначала выберите SkeletalMesh персонажа."), false);
+		return FReply::Handled();
+	}
+
+	FIsrionFaceCharacterBackupData Loaded;
+	FString Msg;
+	const bool bOk = UIsrionFaceAssetFactory::LoadCharacterBackup(Mesh, Loaded, &Msg);
+	StatusMessage = Msg;
+	if (bOk)
+	{
+		SelectedEyePreset = Loaded.DefaultEyePresetName;
+		DefaultEyeActivityLevel = Loaded.DefaultEyeActivityLevel;
+		CharBlinkFreqMul = Loaded.CharacterBlinkFrequencyMultiplier;
+		CharBlinkSpeedMul = Loaded.CharacterBlinkSpeedMultiplier;
+		CharBaseCloseOffset = Loaded.CharacterBaseEyelidOffset;
+		MaterialSettings = Loaded.MaterialSettings;
+		LipSyncSettings = Loaded.LipSyncSettings;
+		RefreshEyePresetOptions();
+		ShowFaceToast(TEXT("Бэкап персонажа загружен! Нажмите «Применить» / «Сохранить профиль» для записи в ассеты."), true);
+	}
+	else
+	{
+		ShowFaceToast(Msg, false);
+	}
+	return FReply::Handled();
+}
+
+FReply SIsrionFacePanel::OnSaveGlobalBackupClicked()
+{
+	FString Msg;
+	const bool bOk = UIsrionFaceAssetFactory::SaveGlobalSettingsBackup(&Msg);
+	StatusMessage = Msg;
+	ShowFaceToast(bOk ? TEXT("Бэкап глобальных настроек (Project Settings) сохранён!") : Msg, bOk);
+	return FReply::Handled();
+}
+
+FReply SIsrionFacePanel::OnRestoreGlobalBackupClicked()
+{
+	FString Msg;
+	const bool bOk = UIsrionFaceAssetFactory::RestoreGlobalSettingsBackup(&Msg);
+	StatusMessage = Msg;
+	if (bOk)
+	{
+		RefreshEyePresetOptions();
+		ShowFaceToast(TEXT("Глобальные настройки восстановлены из бэкапа!"), true);
+	}
+	else
+	{
+		ShowFaceToast(Msg, false);
+	}
+	return FReply::Handled();
+}
+
+FReply SIsrionFacePanel::OnOpenBackupFolderClicked()
+{
+	const FString Dir = UIsrionFaceAssetFactory::GetBackupRootDirectory();
+	IFileManager::Get().MakeDirectory(*Dir, true);
+	FPlatformProcess::ExploreFolder(*Dir);
 	return FReply::Handled();
 }
 

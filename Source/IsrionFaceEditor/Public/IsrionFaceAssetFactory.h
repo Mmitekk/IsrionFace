@@ -12,6 +12,108 @@ class UMaterialInstanceConstant;
 class UIsrionFaceProfileAsset;
 
 /**
+ * Снимок настроек одного персонажа для JSON-бэкапа (Saved/IsrionFace/<Mesh>_<CRC32>.face.json).
+ */
+USTRUCT()
+struct ISRIONFACEEDITOR_API FIsrionFaceCharacterBackupData
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	int32 SchemaVersion = 1;
+
+	UPROPERTY()
+	FString SavedAtUtc;
+
+	UPROPERTY()
+	FString TargetMeshPath;
+
+	UPROPERTY()
+	FString ProfilePath;
+
+	UPROPERTY()
+	FName DefaultEyePresetName = TEXT("Normal");
+
+	UPROPERTY()
+	float DefaultEyeActivityLevel = -1.0f;
+
+	UPROPERTY()
+	float CharacterBlinkFrequencyMultiplier = 1.0f;
+
+	UPROPERTY()
+	float CharacterBlinkSpeedMultiplier = 1.0f;
+
+	UPROPERTY()
+	float CharacterBaseEyelidOffset = 0.0f;
+
+	UPROPERTY()
+	FIsrionFaceMaterialSettings MaterialSettings;
+
+	UPROPERTY()
+	FIsrionFaceLipSyncSettings LipSyncSettings;
+
+	UPROPERTY()
+	FIsrionFaceMorphMapping MorphMapping;
+
+	UPROPERTY()
+	FIsrionFaceLODSettings LODSettings;
+};
+
+/**
+ * Снимок глобальных настроек Project Settings -> Plugins -> Isrion Face для JSON-бэкапа.
+ */
+USTRUCT()
+struct ISRIONFACEEDITOR_API FIsrionFaceGlobalSettingsBackupData
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	int32 SchemaVersion = 1;
+
+	UPROPERTY()
+	FString SavedAtUtc;
+
+	UPROPERTY()
+	FName DefaultEyePresetName = TEXT("Normal");
+
+	UPROPERTY()
+	TArray<FIsrionEyeStatePreset> EyeStatePresets;
+
+	UPROPERTY()
+	float ActivityClosedThreshold = 0.05f;
+
+	UPROPERTY()
+	float ActivityLevel1IntervalSec = 10.0f;
+
+	UPROPERTY()
+	float ActivityLevel5IntervalSec = 4.0f;
+
+	UPROPERTY()
+	float ActivityLevel10IntervalSec = 0.35f;
+
+	UPROPERTY()
+	TArray<FIsrionLipSyncLetterRule> LipSyncLetterRules;
+
+	UPROPERTY()
+	float DefaultCharsPerSecond = 14.0f;
+
+	UPROPERTY()
+	FString SkillRepositoryUrl;
+
+	UPROPERTY()
+	FString SkillRepositoryBranch;
+
+	UPROPERTY()
+	FString SkillRelativePathInRepo;
+
+	UPROPERTY()
+	FString LocalSkillRepoPath;
+
+	UPROPERTY()
+	bool bSyncToGlobalAgentSkills = true;
+};
+
+/**
  * Диагностика готовности SkeletalMesh к работе с Isrion Face.
  */
 struct ISRIONFACEEDITOR_API FIsrionFaceMeshDiagnostic
@@ -82,4 +184,35 @@ public:
 
 	/** Сохранить пакет ассета на диск. */
 	static bool SaveAssetPackage(UObject* Asset, FString* OutError = nullptr);
+
+	// =========================================================================
+	// БЭКАП И ВОССТАНОВЛЕНИЕ (JSON, по единому стандарту с IsrionCloth / IsrionAutoRig)
+	// =========================================================================
+
+	/** Папка бэкапов плагина: <Project>/Saved/IsrionFace */
+	static FString GetBackupRootDirectory();
+
+	/** Путь к файлу актуального JSON-бэкапа конкретного персонажа (<MeshName>_<CRC32>.face.json). */
+	static FString GetCharacterBackupFilePath(USkeletalMesh* Mesh);
+
+	/** Путь к файлу актуального JSON-бэкапа глобальных настроек (GlobalSettings.isrionface.json). */
+	static FString GetGlobalSettingsBackupFilePath();
+
+	/** Есть ли сохранённый JSON-бэкап для указанного персонажа. */
+	static bool HasCharacterBackup(USkeletalMesh* Mesh);
+
+	/** Есть ли сохранённый JSON-бэкап глобальных настроек. */
+	static bool HasGlobalSettingsBackup();
+
+	/** Сохранить JSON-бэкап персонажа (+ копию с таймстемпом в Saved/IsrionFace/Backups/). */
+	static bool SaveCharacterBackup(USkeletalMesh* Mesh, const FIsrionFaceCharacterBackupData& Data, FString* OutMessage = nullptr);
+
+	/** Загрузить JSON-бэкап персонажа из Saved/IsrionFace/<MeshName>_<CRC32>.face.json. */
+	static bool LoadCharacterBackup(USkeletalMesh* Mesh, FIsrionFaceCharacterBackupData& OutData, FString* OutMessage = nullptr);
+
+	/** Сохранить JSON-бэкап глобальных настроек Project Settings (+ копию с таймстемпом в Backups/). */
+	static bool SaveGlobalSettingsBackup(FString* OutMessage = nullptr);
+
+	/** Восстановить глобальные настройки Project Settings из Saved/IsrionFace/GlobalSettings.isrionface.json. */
+	static bool RestoreGlobalSettingsBackup(FString* OutMessage = nullptr);
 };

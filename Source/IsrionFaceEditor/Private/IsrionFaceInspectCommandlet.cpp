@@ -209,6 +209,56 @@ int32 UIsrionFaceInspectCommandlet::Main(const FString& Params)
 					SleepWeight, PeakBlink, MinOpen);
 			}
 		}
+
+		// Test 5: JSON Backup & Restore round-trip (Global Settings + Character Backup)
+		{
+			FString GlobalMsg;
+			const bool bSavedGlobal = UIsrionFaceAssetFactory::SaveGlobalSettingsBackup(&GlobalMsg);
+			const bool bHasGlobal = UIsrionFaceAssetFactory::HasGlobalSettingsBackup();
+
+			USkeletalMesh* SofiaMesh = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/FaceAnimTest/SKM_Sofia_VarC_Polished.SKM_Sofia_VarC_Polished"));
+			bool bCharRoundTripOk = true;
+			if (SofiaMesh)
+			{
+				FIsrionFaceCharacterBackupData SaveData;
+				SaveData.DefaultEyePresetName = TEXT("Tired");
+				SaveData.DefaultEyeActivityLevel = 3.5f;
+				SaveData.CharacterBlinkFrequencyMultiplier = 1.35f;
+				SaveData.MaterialSettings.LashAlphaClip = 0.28f;
+				SaveData.MaterialSettings.TeethAmbientFill = 0.11f;
+				SaveData.LipSyncSettings.SpeedMultiplier = 1.25f;
+
+				FString CharSaveMsg, CharLoadMsg;
+				const bool bSavedChar = UIsrionFaceAssetFactory::SaveCharacterBackup(SofiaMesh, SaveData, &CharSaveMsg);
+				FIsrionFaceCharacterBackupData LoadData;
+				const bool bLoadedChar = UIsrionFaceAssetFactory::LoadCharacterBackup(SofiaMesh, LoadData, &CharLoadMsg);
+
+				bCharRoundTripOk =
+					bSavedChar && bLoadedChar &&
+					LoadData.DefaultEyePresetName == TEXT("Tired") &&
+					FMath::IsNearlyEqual(LoadData.DefaultEyeActivityLevel, 3.5f, 0.01f) &&
+					FMath::IsNearlyEqual(LoadData.CharacterBlinkFrequencyMultiplier, 1.35f, 0.01f) &&
+					FMath::IsNearlyEqual(LoadData.MaterialSettings.LashAlphaClip, 0.28f, 0.01f) &&
+					FMath::IsNearlyEqual(LoadData.LipSyncSettings.SpeedMultiplier, 1.25f, 0.01f);
+
+				// Пересохранить с чистыми дефолтами (Normal), чтобы в Saved/IsrionFace лежал актуальный рабочий бэкап Софии
+				FIsrionFaceCharacterBackupData CleanSofia;
+				CleanSofia.DefaultEyePresetName = TEXT("Normal");
+				UIsrionFaceAssetFactory::SaveCharacterBackup(SofiaMesh, CleanSofia);
+			}
+
+			if (!bSavedGlobal || !bHasGlobal || !bCharRoundTripOk)
+			{
+				UE_LOG(LogIsrionFaceEditor, Error, TEXT("[FAIL] JSON Backup round-trip failed (SavedGlobal=%d, HasGlobal=%d, CharRoundTrip=%d)"),
+					bSavedGlobal ? 1 : 0, bHasGlobal ? 1 : 0, bCharRoundTripOk ? 1 : 0);
+				FailCount++;
+			}
+			else
+			{
+				UE_LOG(LogIsrionFaceEditor, Display, TEXT("[PASS] JSON Backup/Restore round-trip OK (%s)"),
+					*UIsrionFaceAssetFactory::GetBackupRootDirectory());
+			}
+		}
 	}
 
 	UE_LOG(LogIsrionFaceEditor, Display, TEXT("=== [IsrionFaceInspect] Finished with %d failures ==="), FailCount);

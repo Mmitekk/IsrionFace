@@ -12,6 +12,7 @@
   - Выбор пресета глаз по умолчанию или числовой шкалы `0..10`, персональные множители частоты/скорости моргания и липсинка
   - Сохранение в DataAsset-профиль `DA_<Имя>_FaceProfile`
   - Кнопка **«Обновить скилл из репозитория»** с горячей перезагрузкой в UE 5.9 AI Assistant / MCP
+  - **Бэкап и восстановление (JSON)** — по единому стандарту с `IsrionCloth` и `IsrionAutoRig`: сохранение/загрузка настроек конкретного персонажа (`Saved/IsrionFace/<Mesh>_<CRC32>.face.json`) и глобальных пресетов/таблицы букв (`Saved/IsrionFace/GlobalSettings.isrionface.json`) + автоматическая история снимков с датой в `Saved/IsrionFace/Backups/`
 - **Глобальные настройки (`Project Settings → Plugins → Isrion Face`)**:
   - Редактируемая библиотека пресетов/реакций глаз (`Normal`, `Sleep`, `Tired`, `Talking`, `Nervous`, `Focusing`, `Darkness`, `EyeIrritation`, `Unconscious` + любые пользовательские)
   - Настраиваемая числовая шкала активности глаз **0..10** (`0` = глаза закрыты, `1` = очень редко, `5` = норма, `8..10` = часто и быстро)
@@ -34,4 +35,5 @@ UnrealEditor-Cmd.exe KingdomOfIsrion.uproject -run=IsrionFaceInspect -BuildMaste
 ```
 
 ## Версия
-- `1.0.0` — Unreal Engine 5.9 (`Win64`)
+- `1.1.0` — JSON-бэкап и восстановление настроек персонажа и глобальных пресетов/таблицы букв (`Saved/IsrionFace/` + история в `Backups/`)
+- `1.0.0` — Unreal Engine 5.9 (`Win64`), 5 мастер-материалов, пресеты и шкала глаз `0..10`, текстовый/аудио-липсинк, встроенный скилл UE 5.9 AI Assistant & MCP

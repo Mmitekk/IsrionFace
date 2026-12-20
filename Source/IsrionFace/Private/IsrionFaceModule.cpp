@@ -6,7 +6,7 @@ DEFINE_LOG_CATEGORY(LogIsrionFace);
 
 void FIsrionFaceModule::StartupModule()
 {
-	UE_LOG(LogIsrionFace, Log, TEXT("[IsrionFace] Runtime Module Started (v1.0.0)"));
+	UE_LOG(LogIsrionFace, Log, TEXT("[IsrionFace] Runtime Module Started (v1.1.0)"));
 }
 
 void FIsrionFaceModule::ShutdownModule()
