@@ -24,6 +24,7 @@ public class IsrionFaceEditor : ModuleRules
 			{
 				"Slate",
 				"SlateCore",
+				"ApplicationCore",
 				"AppFramework",
 				"Json",
 				"JsonUtilities",

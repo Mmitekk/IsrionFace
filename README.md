@@ -7,12 +7,12 @@
   - `M_IsrionFace_Eyelashes` — 3D альфа-ресницы (`LashTint`, `LashAlphaClip`, `LashRoughness`)
   - `M_IsrionFace_Teeth` — зубы и дёсны с мягкой компенсацией тени рта (`TeethTint`, `TeethAmbientFill`, `TeethRoughness`, `TeethSpecular`)
   - `M_IsrionFace_MouthInterior`, `M_IsrionFace_InnerLip`, `M_IsrionFace_Tongue`
-- **Панель персонажа (`Tools → Isrion Face`, тулбар `SkeletalMesh Editor`, ПКМ в Content Browser)**:
-  - Индивидуальная настройка цветов/параметров материалов с созданием `MI_*` в `FaceMaterials/` рядом с мешем
-  - Выбор пресета глаз по умолчанию или числовой шкалы `0..10`, персональные множители частоты/скорости моргания и липсинка
-  - Сохранение в DataAsset-профиль `DA_<Имя>_FaceProfile`
-  - Кнопка **«Обновить скилл из репозитория»** с горячей перезагрузкой в UE 5.9 AI Assistant / MCP
-  - **Бэкап и восстановление (JSON)** — по единому стандарту с `IsrionCloth` и `IsrionAutoRig`: сохранение/загрузка настроек конкретного персонажа (`Saved/IsrionFace/<Mesh>_<CRC32>.face.json`) и глобальных пресетов/таблицы букв (`Saved/IsrionFace/GlobalSettings.isrionface.json`) + автоматическая история снимков с датой в `Saved/IsrionFace/Backups/`
+- **Пошаговый мастер персонажа (`Tools → Isrion Face`, тулбар `SkeletalMesh Editor`, ПКМ в Content Browser)**:
+  - **Шаг 1 — Выбор:** авто-диагностика меша (`Морфы 9/9`, слоты `M_IsrionFace_*`, профиль) и умная кнопка перехода к нужному шагу
+  - **Шаг 2 — AI-риг (`isrion-face-rig`):** готовый промпт для UE 5.9 AI Assistant с копированием в 1 клик, обновление скилла с GitHub и кнопка повторной проверки меша
+  - **Шаг 3 — Материалы:** защита от применения к неподготовленному мешу с чужой UV-развёрткой, авто-бэкап исходных слотов меша и кнопка отката в 1 клик, создание `MI_*` в `FaceMaterials/`
+  - **Шаг 4 — Глаза, Липсинк и Профиль:** выбор пресета/шкалы `0..10`, превью морфов, сохранение `DA_<Имя>_FaceProfile` (+ авто-бэкап) и памятка подключения в Blueprint
+  - **Вкладка «Сервис»:** глобальные настройки, JSON-бэкап/восстановление персонажа и Project Settings (`Saved/IsrionFace/` + история в `Backups/`), обновление скилла и пересборка мастер-материалов
 - **Глобальные настройки (`Project Settings → Plugins → Isrion Face`)**:
   - Редактируемая библиотека пресетов/реакций глаз (`Normal`, `Sleep`, `Tired`, `Talking`, `Nervous`, `Focusing`, `Darkness`, `EyeIrritation`, `Unconscious` + любые пользовательские)
   - Настраиваемая числовая шкала активности глаз **0..10** (`0` = глаза закрыты, `1` = очень редко, `5` = норма, `8..10` = часто и быстро)
@@ -35,5 +35,6 @@ UnrealEditor-Cmd.exe KingdomOfIsrion.uproject -run=IsrionFaceInspect -BuildMaste
 ```
 
 ## Версия
+- `1.2.0` — Пошаговый мастер настройки (Шаги 1→2→3→4 + вкладка Сервис), копирование готового промпта для UE 5.9 AI Assistant, защита от поломки чужих UV-ресниц и 1-клик откат исходных слотов меша
 - `1.1.0` — JSON-бэкап и восстановление настроек персонажа и глобальных пресетов/таблицы букв (`Saved/IsrionFace/` + история в `Backups/`)
 - `1.0.0` — Unreal Engine 5.9 (`Win64`), 5 мастер-материалов, пресеты и шкала глаз `0..10`, текстовый/аудио-липсинк, встроенный скилл UE 5.9 AI Assistant & MCP

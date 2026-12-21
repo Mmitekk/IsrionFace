@@ -6,19 +6,19 @@
 #include "Widgets/SCompoundWidget.h"
 #include "Widgets/Input/SComboBox.h"
 #include "IsrionFaceDataTypes.h"
+#include "IsrionFaceAssetFactory.h"
 
 class USkeletalMesh;
 class USkeletalMeshComponent;
 class UIsrionFaceProfileAsset;
 
 /**
- * Основная редакторская панель плагина Isrion Face.
- * Позволяет для конкретного персонажа:
- *  - настраивать и применять материалы лица (ресницы, зубы, полость рта, внутренняя губа, язык);
- *  - выбирать пресет глаз по умолчанию из глобальных Project Settings -> Plugins -> Isrion Face или числовую шкалу 0..10;
- *  - задавать индивидуальную частоту/скорость моргания и настройки липсинка;
- *  - сохранять всё в персональный DataAsset-профиль (DA_<Имя>_FaceProfile);
- *  - открывать глобальные настройки плагина (пресеты глаз, шкала 0..10, таблица букв липсинка).
+ * Пошаговый мастер настройки лица персонажа Isrion Face (v1.2):
+ *   Шаг 1 — Выбор SkeletalMesh и автоматическая проверка готовности (морфы + слоты)
+ *   Шаг 2 — Подготовка лица через UE 5.9 AI Assistant / скилл isrion-face-rig (если меш не готов)
+ *   Шаг 3 — Настройка и безопасное применение материалов лица (с защитой от чужой UV и откатом слотов)
+ *   Шаг 4 — Поведение глаз, липсинк, превью морфов и сохранение профиля DA_*_FaceProfile
+ *   Вкладка ⚙ Сервис — Глобальные настройки, JSON-бэкапы и обслуживание скилла/мастер-материалов
  */
 class ISRIONFACEEDITOR_API SIsrionFacePanel : public SCompoundWidget
 {
@@ -32,10 +32,17 @@ public:
 	void SetTargetContext(USkeletalMesh* InMesh, USkeletalMeshComponent* InPreviewComp = nullptr, UIsrionFaceProfileAsset* InProfile = nullptr);
 
 private:
+	// Индексы вкладок мастера (0..3 = Шаги 1..4, 4 = Сервис)
+	int32 ActiveStepIndex = 0;
+
 	// Целевой контекст
 	TWeakObjectPtr<USkeletalMesh> TargetMesh;
 	TWeakObjectPtr<USkeletalMeshComponent> PreviewMeshComp;
 	TWeakObjectPtr<UIsrionFaceProfileAsset> ActiveProfile;
+
+	// Диагностика текущего меша
+	FIsrionFaceMeshDiagnostic LastDiag;
+	bool bMaterialsAppliedInSession = false;
 
 	// Локальное рабочее состояние UI (синхронизируется с ActiveProfile)
 	FIsrionFaceMaterialSettings MaterialSettings;
@@ -56,13 +63,24 @@ private:
 	FString SkillStatusText;
 	FString StatusMessage;
 
+	// Построение экранов мастера
+	TSharedRef<SWidget> BuildStepTabButton(int32 StepIdx, const FText& BaseLabel, TFunction<bool()> IsDoneFn);
+	TSharedRef<SWidget> BuildStep1SelectMesh();
+	TSharedRef<SWidget> BuildStep2PrepareRig();
+	TSharedRef<SWidget> BuildStep3Materials();
+	TSharedRef<SWidget> BuildStep4EyesAndProfile();
+	TSharedRef<SWidget> BuildServiceTab();
+
 	// Вспомогательные методы
+	void GoToStep(int32 NewStepIndex);
 	void LoadFromProfile(UIsrionFaceProfileAsset* Profile);
 	void RefreshEyePresetOptions();
 	void RefreshDiagnostics();
 	FString GetTargetMeshPath() const;
 	FString GetActiveProfilePath() const;
 	FText GetSelectedPresetDescription() const;
+	FText GetTopGuidanceBannerText() const;
+	FSlateColor GetTopGuidanceBannerColor() const;
 
 	// UI хелперы
 	TSharedRef<SWidget> MakeColorRow(const FText& Label, const FText& Tooltip, FLinearColor* ColorPtr);
@@ -71,9 +89,12 @@ private:
 
 	// Обработчики кнопок
 	FReply OnOpenGlobalSettingsClicked();
+	FReply OnCopyAiPromptClicked();
+	FReply OnRecheckMeshClicked();
 	FReply OnRefreshPresetsClicked();
 	FReply OnApplyMaterialsClicked();
 	FReply OnResetMaterialsDefaultsClicked();
+	FReply OnRestoreOriginalMaterialsClicked();
 	FReply OnRebuildMasterAssetsClicked();
 	FReply OnSaveProfileClicked();
 	FReply OnUpdateSkillClicked();

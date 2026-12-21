@@ -613,6 +613,9 @@ bool UIsrionFaceAssetFactory::ApplyFaceMaterialsToMesh(
 		{ { TEXT("TongueColor"), MatSettings.TongueColor } },
 		bSaveAssets, Log);
 
+	// Авто-бэкап исходных слотов материалов перед первым изменением (чтобы всегда можно было откатить в 1 клик)
+	BackupOriginalMeshMaterials(Mesh, true);
+
 	// Назначить в слоты SkeletalMesh
 	Mesh->Modify();
 	TArray<FSkeletalMaterial>& Mats = Mesh->GetMaterials();
@@ -850,6 +853,12 @@ FIsrionFaceMeshDiagnostic UIsrionFaceAssetFactory::DiagnoseMesh(USkeletalMesh* M
 		if (Idx != INDEX_NONE)
 		{
 			Diag.FoundFaceMaterialSlots++;
+			const FString SlotStr = Mats[Idx].MaterialSlotName.ToString();
+			if (SlotStr.StartsWith(TEXT("M_IsrionFace_"), ESearchCase::IgnoreCase) ||
+				SlotStr.StartsWith(TEXT("M_Sofia_"), ESearchCase::IgnoreCase))
+			{
+				Diag.FoundIsrionNamedSlots++;
+			}
 			const FString MatName = Mats[Idx].MaterialInterface ? Mats[Idx].MaterialInterface->GetName() : TEXT("None");
 			Diag.FoundSlotSummary.Add(FString::Printf(TEXT("%s [слот %d: %s]"), C.Label, Idx, *MatName));
 		}
@@ -1257,4 +1266,133 @@ bool UIsrionFaceAssetFactory::RestoreGlobalSettingsBackup(FString* OutMessage)
 	if (OutMessage) { *OutMessage = Msg; }
 	UE_LOG(LogIsrionFaceEditor, Log, TEXT("[IsrionFace] %s"), *Msg);
 	return true;
+}
+
+namespace
+{
+	FString GetOriginalMaterialsBackupPath(USkeletalMesh* Mesh)
+	{
+		if (!Mesh)
+		{
+			return FString();
+		}
+		const uint32 Hash = FCrc::StrCrc32(*Mesh->GetPathName());
+		const FString FileName = FString::Printf(TEXT("%s_%08X.origmats.json"), *Mesh->GetName(), Hash);
+		return FPaths::Combine(UIsrionFaceAssetFactory::GetBackupRootDirectory(), TEXT("OriginalMaterials"), FileName);
+	}
+}
+
+bool UIsrionFaceAssetFactory::BackupOriginalMeshMaterials(USkeletalMesh* Mesh, bool bOnlyIfMissing, FString* OutMessage)
+{
+	if (!Mesh)
+	{
+		return false;
+	}
+
+	const FString Path = GetOriginalMaterialsBackupPath(Mesh);
+	if (bOnlyIfMissing && FPaths::FileExists(Path))
+	{
+		return true;
+	}
+
+	FIsrionFaceOriginalMaterialsBackup Data;
+	Data.SavedAtUtc = FDateTime::UtcNow().ToIso8601();
+	Data.TargetMeshPath = Mesh->GetPathName();
+
+	const TArray<FSkeletalMaterial>& Mats = Mesh->GetMaterials();
+	for (const FSkeletalMaterial& M : Mats)
+	{
+		Data.SlotNames.Add(M.MaterialSlotName.ToString());
+		Data.MaterialPaths.Add(M.MaterialInterface ? M.MaterialInterface->GetPathName() : FString());
+	}
+
+	FString JsonStr;
+	if (!FJsonObjectConverter::UStructToJsonObjectString(Data, JsonStr, 0, 0, 0, nullptr, true))
+	{
+		return false;
+	}
+
+	IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
+	const bool bOk = FFileHelper::SaveStringToFile(JsonStr, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	if (OutMessage)
+	{
+		*OutMessage = bOk
+			? FString::Printf(TEXT("Исходные материалы меша сохранены в %s"), *Path)
+			: TEXT("Не удалось сохранить исходные материалы меша.");
+	}
+	return bOk;
+}
+
+bool UIsrionFaceAssetFactory::HasOriginalMeshMaterialsBackup(USkeletalMesh* Mesh)
+{
+	const FString Path = GetOriginalMaterialsBackupPath(Mesh);
+	return !Path.IsEmpty() && FPaths::FileExists(Path);
+}
+
+bool UIsrionFaceAssetFactory::RestoreOriginalMeshMaterials(USkeletalMesh* Mesh, bool bSaveAsset, FString* OutMessage)
+{
+	if (!Mesh)
+	{
+		if (OutMessage) { *OutMessage = TEXT("Сначала выберите SkeletalMesh."); }
+		return false;
+	}
+
+	const FString Path = GetOriginalMaterialsBackupPath(Mesh);
+	if (!FPaths::FileExists(Path))
+	{
+		if (OutMessage) { *OutMessage = TEXT("Резервная копия исходных материалов для этого меша не найдена."); }
+		return false;
+	}
+
+	FString JsonStr;
+	if (!FFileHelper::LoadFileToString(JsonStr, *Path))
+	{
+		if (OutMessage) { *OutMessage = TEXT("Не удалось прочитать файл резервной копии материалов."); }
+		return false;
+	}
+
+	FIsrionFaceOriginalMaterialsBackup Data;
+	if (!FJsonObjectConverter::JsonObjectStringToUStruct(JsonStr, &Data, 0, 0))
+	{
+		if (OutMessage) { *OutMessage = TEXT("Ошибка разбора файла резервной копии материалов."); }
+		return false;
+	}
+
+	Mesh->Modify();
+	TArray<FSkeletalMaterial>& Mats = Mesh->GetMaterials();
+	int32 RestoredCount = 0;
+	const int32 Count = FMath::Min(Mats.Num(), Data.MaterialPaths.Num());
+	for (int32 i = 0; i < Count; ++i)
+	{
+		if (!Data.MaterialPaths[i].IsEmpty())
+		{
+			if (UMaterialInterface* OrigMat = LoadObject<UMaterialInterface>(nullptr, *Data.MaterialPaths[i]))
+			{
+				Mats[i].MaterialInterface = OrigMat;
+				RestoredCount++;
+			}
+		}
+	}
+
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+	if (bSaveAsset)
+	{
+		SaveAssetPackage(Mesh);
+	}
+
+	const FString Msg = FString::Printf(TEXT("Восстановлены исходные материалы меша (%d слотов, бэкап от %s)."), RestoredCount, *Data.SavedAtUtc);
+	if (OutMessage) { *OutMessage = Msg; }
+	UE_LOG(LogIsrionFaceEditor, Log, TEXT("[IsrionFace] %s"), *Msg);
+	return RestoredCount > 0;
+}
+
+FString UIsrionFaceAssetFactory::BuildAiPromptForMesh(USkeletalMesh* Mesh)
+{
+	const FString MeshPath = Mesh ? Mesh->GetPathName() : TEXT("<укажите путь к SkeletalMesh>");
+	const FString MeshName = Mesh ? Mesh->GetName() : TEXT("персонажа");
+	return FString::Printf(
+		TEXT("Используй скилл IsrionFaceRigSkill (isrion-face-rig): подготовь лицо для %s (%s) — сохрани существующий скелет и веса тела, убери старые пластины ресниц и добавь 3D альфа-ресницы (слот M_IsrionFace_Eyelashes), очисти полость рта, сделай чистый разрез губ, зубы с дёснами и язык (слоты M_IsrionFace_*), запеки 9 стандартных морфов (eyeBlinkLeft, eyeBlinkRight, eyeBlinkBoth, jawOpen, viseme_O, viseme_E, viseme_PP, viseme_FF, mouthSmile), предварительно сделай бэкап исходного меша и реимпортируй в UE 5.9."),
+		*MeshName,
+		*MeshPath);
 }

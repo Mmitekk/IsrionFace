@@ -114,6 +114,28 @@ struct ISRIONFACEEDITOR_API FIsrionFaceGlobalSettingsBackupData
 };
 
 /**
+ * Резервная копия исходных слотов материалов SkeletalMesh до применения материалов IsrionFace.
+ * Позволяет в 1 клик вернуть оригинальные материалы меша (защита от случайной перезаписи).
+ */
+USTRUCT()
+struct ISRIONFACEEDITOR_API FIsrionFaceOriginalMaterialsBackup
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	FString SavedAtUtc;
+
+	UPROPERTY()
+	FString TargetMeshPath;
+
+	UPROPERTY()
+	TArray<FString> SlotNames;
+
+	UPROPERTY()
+	TArray<FString> MaterialPaths;
+};
+
+/**
  * Диагностика готовности SkeletalMesh к работе с Isrion Face.
  */
 struct ISRIONFACEEDITOR_API FIsrionFaceMeshDiagnostic
@@ -121,9 +143,16 @@ struct ISRIONFACEEDITOR_API FIsrionFaceMeshDiagnostic
 	int32 FoundStandardMorphs = 0;
 	int32 TotalStandardMorphs = 9;
 	int32 FoundFaceMaterialSlots = 0;
+	int32 FoundIsrionNamedSlots = 0;
 	int32 TotalFaceMaterialSlots = 5;
 	TArray<FName> MissingMorphs;
 	TArray<FString> FoundSlotSummary;
+
+	/** true, если меш уже подготовлен скиллом isrion-face-rig (есть морфы лица и слоты материалов лица). */
+	bool IsReadyForMaterials() const { return FoundStandardMorphs >= 6 && FoundFaceMaterialSlots >= 3; }
+
+	/** true, если меш НЕ подготовлен скиллом (0 морфов и нет слотов M_IsrionFace_*), но есть чужой слот типа Eyelashes с другой UV. */
+	bool HasLegacyUvMismatchRisk() const { return FoundStandardMorphs == 0 && FoundIsrionNamedSlots == 0; }
 };
 
 /**
@@ -215,4 +244,16 @@ public:
 
 	/** Восстановить глобальные настройки Project Settings из Saved/IsrionFace/GlobalSettings.isrionface.json. */
 	static bool RestoreGlobalSettingsBackup(FString* OutMessage = nullptr);
+
+	/** Сохранить исходные слоты материалов SKM перед первым применением материалов IsrionFace. */
+	static bool BackupOriginalMeshMaterials(USkeletalMesh* Mesh, bool bOnlyIfMissing = true, FString* OutMessage = nullptr);
+
+	/** Есть ли сохранённая резервная копия исходных материалов этого SkeletalMesh. */
+	static bool HasOriginalMeshMaterialsBackup(USkeletalMesh* Mesh);
+
+	/** Вернуть исходные слоты материалов SkeletalMesh из резервной копии. */
+	static bool RestoreOriginalMeshMaterials(USkeletalMesh* Mesh, bool bSaveAsset = true, FString* OutMessage = nullptr);
+
+	/** Сформировать готовый промпт для UE 5.9 AI Assistant / агента для подготовки выбранного персонажа скиллом isrion-face-rig. */
+	static FString BuildAiPromptForMesh(USkeletalMesh* Mesh);
 };

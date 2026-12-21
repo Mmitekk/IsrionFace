@@ -245,6 +245,16 @@ int32 UIsrionFaceInspectCommandlet::Main(const FString& Params)
 				FIsrionFaceCharacterBackupData CleanSofia;
 				CleanSofia.DefaultEyePresetName = TEXT("Normal");
 				UIsrionFaceAssetFactory::SaveCharacterBackup(SofiaMesh, CleanSofia);
+
+				// Проверить авто-бэкап исходных слотов материалов и генерацию AI-промпта
+				FString OrigMsg;
+				const bool bOrigBackedUp = UIsrionFaceAssetFactory::BackupOriginalMeshMaterials(SofiaMesh, false, &OrigMsg)
+					&& UIsrionFaceAssetFactory::HasOriginalMeshMaterialsBackup(SofiaMesh);
+				const FString AiPrompt = UIsrionFaceAssetFactory::BuildAiPromptForMesh(SofiaMesh);
+				if (!bOrigBackedUp || !AiPrompt.Contains(TEXT("IsrionFaceRigSkill")))
+				{
+					bCharRoundTripOk = false;
+				}
 			}
 
 			if (!bSavedGlobal || !bHasGlobal || !bCharRoundTripOk)
