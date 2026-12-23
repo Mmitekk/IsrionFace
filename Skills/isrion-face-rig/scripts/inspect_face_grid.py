@@ -22,12 +22,43 @@ arms   = [o for o in bpy.context.scene.objects if o.type == 'ARMATURE']
 obj = max(meshes, key=lambda o: len(o.data.vertices))
 arm = arms[0] if arms else None
 
+# Detach armature/mesh from any Unreal FBX wrapper Empty (scale=0.01) BEFORE deleting helper objects
+if arm is not None and arm.parent is not None:
+    arm.parent = None
+if obj.parent is not None and obj.parent != arm:
+    obj.parent = arm
+
 for o in list(bpy.context.scene.objects):
     if o not in (obj, arm):
         bpy.data.objects.remove(o, do_unlink=True)
 
-# If no armature and not keep-scale, normalize to target_height & feet at Z=0
-if arm is None and not args.keep_scale:
+source_units = "m"
+if arm is not None:
+    # UE SkeletalMesh FBX exports bones & mesh in centimeters (height ~170).
+    # Normalize cleanly to meters (~1.70) for millimeter-calibrated face surgery;
+    # build_face_rig.py converts cleanly back to Unreal centimeters (scale_length=0.01, bone scale=1.0) on export!
+    h_local = max(v.co.z for v in obj.data.vertices) - min(v.co.z for v in obj.data.vertices)
+    arm.scale = (1.0, 1.0, 1.0); obj.scale = (1.0, 1.0, 1.0)
+    arm.location = (0.0, 0.0, 0.0); obj.location = (0.0, 0.0, 0.0)
+    if h_local > 10.0:
+        source_units = "cm"
+        factor = 0.01
+        bpy.context.view_layer.objects.active = arm
+        bpy.ops.object.mode_set(mode='EDIT')
+        for eb in arm.data.edit_bones:
+            eb.head *= factor
+            eb.tail *= factor
+            eb.head_radius *= factor
+            eb.tail_radius *= factor
+        bpy.ops.object.mode_set(mode='OBJECT')
+        if obj.data.shape_keys:
+            for kb in obj.data.shape_keys.key_blocks:
+                for d in kb.data:
+                    d.co *= factor
+        for v in obj.data.vertices:
+            v.co *= factor
+        obj.data.update()
+elif not args.keep_scale:
     bpy.context.view_layer.objects.active = obj
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
     vs = [v.co for v in obj.data.vertices]
@@ -42,7 +73,6 @@ if arm is None and not args.keep_scale:
     obj.data.update()
 
 # Evaluate world-space bounds for head zone (top 18% of character height)
-deps = bpy.context.evaluated_depsgraph_get()
 mat_w = obj.matrix_world
 w_verts = [mat_w @ v.co for v in obj.data.vertices]
 min_z = min(v.z for v in w_verts); max_z = max(v.z for v in w_verts)
@@ -53,11 +83,11 @@ head_cx = 0.5 * (min(v.x for v in head_verts) + max(v.x for v in head_verts))
 head_cy = 0.5 * (min(v.y for v in head_verts) + max(v.y for v in head_verts))
 head_cz = min_z + H * 0.90
 
-# Save prepared blend
+# Save prepared blend (always in clean meters with scale=(1,1,1))
 blend_out = os.path.join(args.out, "character_prepared.blend")
 bpy.ops.wm.save_as_mainfile(filepath=blend_out)
 
-# Shadeless material for crisp landmark reading
+# Shadeless material for crisp landmark reading (only for render, not saved back)
 mat = bpy.data.materials.new("InspectMat")
 nt = mat.node_tree; nt.nodes.clear()
 out_n = nt.nodes.new("ShaderNodeOutputMaterial")
@@ -98,6 +128,7 @@ meta = {
     "has_armature": arm is not None,
     "armature_name": arm.name if arm else None,
     "mesh_name": obj.name,
+    "source_units": source_units,
     "verts": len(obj.data.vertices),
     "polys": len(obj.data.polygons),
     "height_m": round(H, 4),

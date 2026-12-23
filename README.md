@@ -35,6 +35,7 @@ UnrealEditor-Cmd.exe KingdomOfIsrion.uproject -run=IsrionFaceInspect -BuildMaste
 ```
 
 ## Версия
+- `1.2.1` — Исправлен 100x-масштаб костей (`scale=(100,100,100)` на `root`/`HairSocket`) при экспорте зариганных UE SkeletalMesh из Blender (`inspect_face_grid.py` + `build_face_rig.py` теперь работают в нативных UE-сантиметрах `scale_length=0.01`, `scale=1.0`), добавлен мастер `M_IsrionFace_GltfMorphBase` с поддержкой Morph Targets
 - `1.2.0` — Пошаговый мастер настройки (Шаги 1→2→3→4 + вкладка Сервис), копирование готового промпта для UE 5.9 AI Assistant, защита от поломки чужих UV-ресниц и 1-клик откат исходных слотов меша
 - `1.1.0` — JSON-бэкап и восстановление настроек персонажа и глобальных пресетов/таблицы букв (`Saved/IsrionFace/` + история в `Backups/`)
 - `1.0.0` — Unreal Engine 5.9 (`Win64`), 5 мастер-материалов, пресеты и шкала глаз `0..10`, текстовый/аудио-липсинк, встроенный скилл UE 5.9 AI Assistant & MCP

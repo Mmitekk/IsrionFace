@@ -76,10 +76,14 @@ description: Добавляет базовую лицевую анимацию (
 - [ ] **Рот макро (`verify_mouth_macro.png`)**: нет рваных бежевых столбов внутри рта, нет диагонального розового лоскута перед нижними зубами, нет чёрных дырок под ноздрями, видны оба ряда зубов и язык.
 Если замечен любой дефект — скорректируйте пороги/координаты в `face_config.json` (`lower_flap_thresh`, `cavity_z_max`, `eye_r/eye_l`) и перегоните Шаг 3 (занимает ~15 секунд) до 100% чистых рендеров.
 
-### Шаг 5. Импорт в UE 5.9, бэкап и подключение к плагину `IsrionFace`
-1. **Перед перезаписью** существующего `USkeletalMesh` обязательно сохраните резервную копию исходного FBX в `Saved/IsrionFace/MeshBackups/<Имя>_YYYYMMDD_HHMMSS.fbx` (или дублируйте исходный ассет в `*_Backup`).
-2. Импортируйте готовый FBX в UE 5.9 с `import_morph_targets = True` и указанием исходного `USkeleton` (если персонаж уже зариган в `IsrionAutoRig`).
-2. Вызовите библиотеку плагина `IsrionFace` (или откройте панель `Tools -> Isrion Face` консольной командой `IsrionFace.OpenPanel <SKMPath>`):
+### Шаг 5. Импорт в UE 5.9, бэкап, проверка масштаба скелета и подключение к плагину `IsrionFace`
+1. **Перед перезаписью** существующего `USkeletalMesh` обязательно сохраните резервную копию исходного FBX и `.uasset.bak` в `Saved/IsrionFace/MeshBackups/<Имя>_YYYYMMDD_HHMMSS.*`.
+2. **Масштаб Unreal (КРИТИЧНО!):** скрипты `inspect_face_grid.py` и `build_face_rig.py` сами переводят UE-сантиметры (`170 cm`) → метры (`1.70 m`) для точной хирургии и **обратно в нативные UE-сантиметры (`scale_length=0.01`, `arm.scale=(1,1,1)`, `apply_scale_options='FBX_SCALE_NONE'`)** при экспорте. Никогда не экспортируйте риг в метрах с `FBX_SCALE_ALL` — иначе кость `root` получит `scale=(100,100,100)`, и все приаттаченные сокеты (`HairSocket` и т.д.) вырастут в 100 раз!
+3. Импортируйте готовый FBX в UE 5.9 с `import_morph_targets = True`, `update_skeleton_reference_pose = False`, `import_uniform_scale = 1.0`, указанием исходного `USkeleton` и сохранением `PhysicsAsset` / `ClothingAssets` / исходных слотов тела.
+4. **Обязательная пост-проверка после импорта (Python в UE):**
+   - Проверьте `get_socket_transform('root').scale3d` и `get_socket_transform('head').scale3d` — **ДОЛЖНО быть `(1.0, 1.0, 1.0)`** (если `~100.0` — немедленно исправьте экспорт в сантиметры!).
+   - Проверьте, что у **всех** материалов на SKM (включая тело и глаза, не только `M_IsrionFace_*`) включён `used_with_morph_targets = True` (для `MaterialInstanceConstant` на базе `/InterchangeAssets/gltf/M_Default` перепривяжите parent на `/IsrionFace/Materials/M_IsrionFace_GltfMorphBase`).
+5. Вызовите библиотеку плагина `IsrionFace` (или откройте панель `Tools -> Isrion Face` консольной командой `IsrionFace.OpenPanel <SKMPath>`):
    - Автоматически создайте персональные `MI_<Имя>_Eyelashes`, `MI_<Имя>_Teeth`, `MI_<Имя>_MouthInterior`, `MI_<Имя>_InnerLip`, `MI_<Имя>_Tongue` от мастер-материалов `/IsrionFace/Materials/*` и назначьте их на соответствующие слоты `USkeletalMesh`.
-   - Создайте профиль лица `DA_<Имя>_FaceProfile` (`UIsrionFaceProfileAsset`) с выбранным пресетом глаз по умолчанию, параметрами моргания и липсинка.
-3. Проверьте результат живым рендером `SceneCapture2D` на кадре открытых глаз и кадре `eyeBlinkBoth=1.0, jawOpen=0.90`.
+   - Создайте профиль лица `DA_<Имя>_FaceProfile` (`UIsrionFaceProfileAsset`).
+6. Проверьте результат живым рендером `SceneCapture2D` (с адекватной экспозицией, без белого пересвета!) на кадре открытых глаз и кадре `eyeBlinkBoth=1.0, jawOpen=0.90`.

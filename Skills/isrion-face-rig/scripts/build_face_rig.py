@@ -60,6 +60,8 @@ def main():
     eyelash_mode = cfg.get("eyelash_mode", "replace_cards")
     cavity_thresh = float(cfg.get("cavity_thresh", 0.0036))
     lower_flap_thresh = float(cfg.get("lower_flap_thresh", 0.0019))
+    remove_old_lash_faces = bool(cfg.get("remove_old_lash_faces", False))
+    skip_lash_tuck = bool(cfg.get("skip_lash_tuck", False))
 
     def lip_seam_z(x):
         u = max(-1.0, min(1.0, (x - M_CX) / max(1e-4, M_HW)))
@@ -69,6 +71,27 @@ def main():
     me = obj.data
     if len(me.materials) == 0:
         me.materials.append(create_mat_simple("Body_Mat", (0.7, 0.55, 0.48), 0.58, 0.28))
+
+    # Optional: physically remove separate legacy Tripo eyelash card slots before building IsrionFace 3D lash ribbons
+    if remove_old_lash_faces:
+        old_lash_idx = [i for i, m in enumerate(me.materials) if m and ("eyelash" in m.name.lower()) and ("isrionface" not in m.name.lower())]
+        if old_lash_idx:
+            bm_old = bmesh.new(); bm_old.from_mesh(me); bm_old.faces.ensure_lookup_table()
+            dead_old = [f for f in bm_old.faces if f.material_index in old_lash_idx]
+            if dead_old:
+                bmesh.ops.delete(bm_old, geom=dead_old, context='FACES')
+            remap = {}
+            ni = 0
+            for i in range(len(me.materials)):
+                if i in old_lash_idx:
+                    continue
+                remap[i] = ni; ni += 1
+            for f in bm_old.faces:
+                f.material_index = remap[f.material_index]
+            bm_old.to_mesh(me); bm_old.free(); me.update()
+            for i in sorted(old_lash_idx, reverse=True):
+                me.materials.pop(index=i)
+            print(f"REMOVED OLD LASH SLOTS: {old_lash_idx}")
 
     def ensure_mat(name, rgb, rough=0.5, spec=0.35):
         for i, m in enumerate(me.materials):
@@ -520,6 +543,33 @@ def main():
         obj.parent = arm; mod = obj.modifiers.new(name="Armature", type='ARMATURE'); mod.object = arm
 
     for kb in me.shape_keys.key_blocks: kb.value = 0.0
+
+    # CRITICAL UNREAL ENGINE SCALE CONVERSION (prevents root/head bone scale=(100,100,100) & giant sockets!):
+    # Switch Blender scene to Unreal centimeters (scale_length=0.01) and bake 100x directly into
+    # edit_bones, vertices, and ALL shape keys while keeping arm.scale = obj.scale = (1, 1, 1).
+    bpy.context.scene.unit_settings.system = 'METRIC'
+    bpy.context.scene.unit_settings.scale_length = 0.01
+    h_local_m = max(v.co.z for v in me.vertices) - min(v.co.z for v in me.vertices)
+    if h_local_m < 10.0:
+        cm_scale = 100.0
+        arm.scale = (1.0, 1.0, 1.0); obj.scale = (1.0, 1.0, 1.0)
+        arm.location = (0.0, 0.0, 0.0); obj.location = (0.0, 0.0, 0.0)
+        bpy.context.view_layer.objects.active = arm
+        bpy.ops.object.mode_set(mode='EDIT')
+        for eb in arm.data.edit_bones:
+            eb.head *= cm_scale
+            eb.tail *= cm_scale
+            eb.head_radius *= cm_scale
+            eb.tail_radius *= cm_scale
+        bpy.ops.object.mode_set(mode='OBJECT')
+        if me.shape_keys:
+            for kb in me.shape_keys.key_blocks:
+                for d in kb.data:
+                    d.co *= cm_scale
+        for v in me.vertices:
+            v.co *= cm_scale
+        me.update()
+
     bpy.ops.object.select_all(action='DESELECT'); arm.select_set(True); obj.select_set(True)
     bpy.context.view_layer.objects.active = arm
 
@@ -528,9 +578,9 @@ def main():
         filepath=fbx_out, use_selection=True, object_types={'ARMATURE', 'MESH'},
         use_mesh_modifiers=False, mesh_smooth_type='FACE', add_leaf_bones=False,
         bake_anim=False, global_scale=1.0, apply_unit_scale=True,
-        apply_scale_options='FBX_SCALE_ALL', axis_forward='-Y', axis_up='Z',
+        apply_scale_options='FBX_SCALE_NONE', axis_forward='-Y', axis_up='Z',
     )
-    print(f"EXPORTED: {fbx_out} (verts={len(me.vertices)}, polys={len(me.polygons)}, mats={[m.name for m in me.materials]})")
+    print(f"EXPORTED (UE cm, scale=1.0): {fbx_out} (verts={len(me.vertices)}, polys={len(me.polygons)}, mats={[m.name for m in me.materials]})")
 
 if __name__ == "__main__":
     main()
