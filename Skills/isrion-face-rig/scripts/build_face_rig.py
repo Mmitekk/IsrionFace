@@ -280,37 +280,92 @@ def main():
                 return h.y
         return probe_eye_y(x, z)
 
+    # Extract true 3D skin eyelid boundary curve (Y(x), Z(x)) for meshes with open eye sockets!
+    # This guarantees eyelashes hug the exact 3D curved eyelid from inner to outer corner (never floating in air!).
+    def extract_socket_lid_curves(eye):
+        x0, x1 = eye["x_min"] - 0.004, eye["x_max"] + 0.004
+        z0, z1 = eye["z_bot"] - 0.006, eye["z_top"] + 0.006
+        y_cut = eye_front_y_map[eye["name"]] + 0.012  # ignore deep socket back-wall verts
+        pts = []
+        for e in bm.edges:
+            if not e.is_valid or not e.is_boundary or not e.link_faces:
+                continue
+            f0 = e.link_faces[0]
+            if f0.material_index >= orig_mat_count or f0.material_index in eyeball_mat_indices:
+                continue
+            for v in e.verts:
+                if x0 <= v.co.x <= x1 and z0 <= v.co.z <= z1 and v.co.y < y_cut:
+                    pts.append(v.co.copy())
+        if len(pts) < 8:
+            return None, None
+        z_mid = 0.5 * (eye["z_top"] + eye["z_bot"])
+        up_pts = sorted([p for p in pts if p.z >= z_mid - 0.0005], key=lambda p: p.x)
+        lo_pts = sorted([p for p in pts if p.z <  z_mid + 0.0005], key=lambda p: p.x)
+        return (up_pts if len(up_pts) >= 4 else None), (lo_pts if len(lo_pts) >= 4 else None)
+
+    def sample_3d_curve(pts, x):
+        if not pts:
+            return None
+        # Gaussian-weighted local average in X -> ultra-smooth 3D (y, z) hugging the real curved eyelid!
+        sigma = 0.0022
+        sw = 0.0; sy = 0.0; sz = 0.0
+        for p in pts:
+            dx = p.x - x
+            w = math.exp(-0.5 * (dx / sigma) ** 2)
+            sw += w; sy += w * p.y; sz += w * p.z
+        if sw < 1e-8:
+            return None
+        return sy / sw, sz / sw
+
     if eyelash_mode == "replace_cards":
         for eye in (EYE_R, EYE_L):
+            up_curve, lo_curve = extract_socket_lid_curves(eye) if has_separate_eyeballs else (None, None)
             for is_upper in (True, False):
                 nu, nv = 28, 3
                 role_id = (10 if is_upper else 12) if eye["name"] == "R" else (14 if is_upper else 16)
                 v_uv0, v_uv1 = (0.00, 0.47) if is_upper else (0.52, 0.98)
                 x_in  = eye["x_max"] if eye["side"] < 0 else eye["x_min"]
                 x_out = eye["x_min"] if eye["side"] < 0 else eye["x_max"]
-                u0, u1 = (0.05, 0.98) if is_upper else (0.12, 0.94)
-                grid, uv_grid = [], []
+                u0, u1 = (0.06, 0.97) if is_upper else (0.14, 0.92)
+                curve_pts = up_curve if is_upper else lo_curve
+
+                # First sample raw (x, yr, zr) along the true 3D eyelid contour, then smooth yr/zr so zero jitter!
+                samples = []
                 for ui in range(nu + 1):
                     up = u0 + (u1 - u0) * (ui / float(nu))
                     x = x_in + (x_out - x_in) * up
                     xc = max(eye["x_min"] + 1e-5, min(eye["x_max"] - 1e-5, x))
                     zt, zb, _ = eye_curves(eye, xc)
-                    zr = (zt + 0.0001) if is_upper else (zb - 0.0003)
-                    yr = probe_eyelid_rim_y(xc, zr, is_upper)
-                    if has_separate_eyeballs:
-                        # Guarantee lash root sits cleanly ON the front eyelid edge (never buried behind skin or eyeball)
-                        yr = min(yr, eye_front_y_map[eye["name"]] - 0.0010)
-                    env = (math.sin(math.pi * up) ** 0.45) * (0.72 + 0.45 * smoothstep(0.12, 0.78, up))
-                    llen = (0.0072 if is_upper else 0.0036) * env
-                    fx = (0.0018 if is_upper else 0.0009) * eye["side"] * smoothstep(0.32, 0.95, up)
+                    zr = (zt + 0.0001) if is_upper else (zb - 0.0002)
+                    sampled = sample_3d_curve(curve_pts, xc)
+                    if sampled is not None:
+                        yr, zr_mesh = sampled
+                        # Blend 75% true mesh boundary Z with 25% parametric arch for smoothness, 100% true 3D Y!
+                        zr = zr_mesh * 0.75 + zr * 0.25
+                        yr = yr - 0.0004  # sit cleanly on the frontmost eyelid margin (follows 3D curve, never flat-clamped!)
+                    else:
+                        yr = probe_eyelid_rim_y(xc, zr, is_upper) - 0.0004
+                    samples.append([up, x, yr, zr])
+
+                for _ in range(3):
+                    for ui in range(1, nu):
+                        samples[ui][2] = 0.25 * samples[ui-1][2] + 0.50 * samples[ui][2] + 0.25 * samples[ui+1][2]
+                        samples[ui][3] = 0.25 * samples[ui-1][3] + 0.50 * samples[ui][3] + 0.25 * samples[ui+1][3]
+
+                grid, uv_grid = [], []
+                for ui in range(nu + 1):
+                    up, x, yr, zr = samples[ui]
+                    env = (math.sin(math.pi * up) ** 0.42) * (0.76 + 0.44 * smoothstep(0.12, 0.78, up))
+                    llen = (0.0085 if is_upper else 0.0040) * env
+                    fx = (0.0022 if is_upper else 0.0010) * eye["side"] * smoothstep(0.28, 0.95, up)
                     rv, ruv = [], []
                     for vi in range(nv + 1):
                         t = vi / float(nv)
                         if is_upper:
-                            dy = -0.0004 - llen * (0.90 * t - 0.12 * t * t)
-                            dz = llen * (0.16 * t + 0.46 * t * t)
+                            dy = -llen * (0.92 * t - 0.14 * t * t)
+                            dz = llen * (0.10 * t + 0.44 * t * t)
                         else:
-                            dy = -0.0003 - llen * (0.80 * t)
+                            dy = -llen * (0.82 * t)
                             dz = -llen * (0.34 * t + 0.34 * t * t)
                         bv = bm.verts.new((x + fx * (t ** 1.3), yr + dy, zr + dz))
                         bv[role_lay] = role_id; bv[lash_v_lay] = t; tag_head_weight(bv)
@@ -431,10 +486,10 @@ def main():
 
     cur_e = list(main_e); mb_faces = []; last_rv = set()
     for dy, dz_exp, xs, mi, ks in [
-        (0.0032, 0.0022, 0.00, idx_inner_lip, True),
-        (0.0095, 0.0130, 0.03, idx_mouth,     True),
-        (0.0225, 0.0055, 0.14, idx_mouth,     False),
-        (0.0140, -0.0065, 0.32, idx_mouth,    False),
+        (0.0030, 0.0024, 0.00, idx_inner_lip, True),
+        (0.0105, 0.0150, -0.14, idx_mouth,    True),  # widen slightly inside cheeks to comfortably enclose 14-tooth wide arch!
+        (0.0250, 0.0065, 0.04, idx_mouth,     False),
+        (0.0150, -0.0065, 0.24, idx_mouth,    False),
     ]:
         if not cur_e: break
         ext = bmesh.ops.extrude_edge_only(bm, edges=cur_e)
@@ -479,40 +534,45 @@ def main():
             f.normal_update()
             if f.normal.dot(cav_c - f.calc_center_median()) < 0: f.normal_flip()
 
-    # D. UPPER & LOWER TEETH + TONGUE (placed snugly behind lip_front_y!)
+    # D. WIDE FULL-ARCH UPPER & LOWER TEETH (14 teeth filling mouth corners!) + FULL ANATOMICAL TONGUE & MOUTH FLOOR
     def add_teeth(is_upper):
         rv_id = 4 if is_upper else 5
-        aw = cut_half_w * (0.80 if is_upper else 0.72)
-        ad = aw * 0.88
+        # Wide human dental arch: fills the full visible mouth width all the way back into the corners!
+        aw = cut_half_w * (1.10 if is_upper else 1.01)
+        ad = aw * 0.96
         yf = lip_front_y + (teeth_upper_dy if is_upper else teeth_lower_dy)
-        zb = M_Z + ((-0.0022 + teeth_upper_dz) if is_upper else (-0.0020 + teeth_lower_dz))
-        th = 0.0076 if is_upper else 0.0064
-        gh = 0.0072 if is_upper else 0.0044
+        zb = M_Z + ((-0.0022 + teeth_upper_dz) if is_upper else (-0.0022 + teeth_lower_dz))
+        th = 0.0086 if is_upper else 0.0074
+        gh = 0.0074 if is_upper else 0.0040
         sgn = +1.0 if is_upper else -1.0
-        nt, sp = 10, 5; tu = nt * sp
-        # Lower gum root curves backward (+0.0048 in +Y) so it NEVER pokes through the mentolabial chin groove!
-        root_back_outer = 0.0018 if is_upper else 0.0048
+        nt, sp = 14, 4; tu = nt * sp
+        # Lower gum root curves backward (+0.0060 in +Y) so it NEVER pokes through the mentolabial chin groove!
+        root_back_outer = 0.0020 if is_upper else 0.0060
         prof = [
-            (0.0045, 1.0+gh/th, 0.0, 0.96), (0.0040, 0.90, 0.0, 0.66), (0.0032, 0.06, 0.0, 0.05),
-            (0.0005, 0.00, 0.0003, 0.00), (0.0000, 0.44, 0.0010, 0.28), (0.0006, 0.95, 0.0002, 0.58),
+            (0.0048, 1.0+gh/th, 0.0, 0.96), (0.0042, 0.90, 0.0, 0.66), (0.0034, 0.06, 0.0, 0.05),
+            (0.0005, 0.00, 0.0003, 0.00), (0.0000, 0.44, 0.0011, 0.28), (0.0006, 0.95, 0.0002, 0.58),
             (root_back_outer, 1.0+gh/th, 0.0, 0.96),
         ]
         grid, uvg = [], []
         for ui in range(tu + 1):
             un = ui / float(tu); tn = -1.0 + 2.0 * un
             tp = ui / float(sp); ti = min(nt - 1, int(tp)); lu = 1.0 if ui == tu else (tp - math.floor(tp))
-            cr = math.sin(math.pi * lu) ** 0.55
-            dc = abs(ti - 4.5); ls = 1.06 if dc < 1 else (0.94 if dc < 2 else (1.01 if dc < 3 else 0.88))
-            ang = tn * (math.pi * 0.48)
-            x = M_CX + aw * math.sin(ang); yb = yf + ad * (1.0 - math.cos(ang))
+            cr = math.sin(math.pi * lu) ** 0.52
+            # Natural tooth sizing across 14 teeth (center index 6.5): central incisors largest, canines prominent, molars slightly shorter
+            dc = abs(ti - 6.5)
+            ls = 1.07 if dc < 1 else (0.95 if dc < 2 else (1.03 if dc < 3 else (0.93 if dc < 5 else 0.86)))
+            ang = tn * (math.pi * 0.62)
+            # Elliptical horseshoe curve: full wide smile in front, smoothly curving back behind the cheeks for molars
+            x = M_CX + aw * math.sin(ang) * (1.0 - 0.08 * (tn * tn))
+            yb = yf + ad * (1.0 - math.cos(ang)) * 0.78
             nx, ny = math.sin(ang), -math.cos(ang)
             rv2, ruv2 = [], []
             for ri, (db, zf, bg, uvv) in enumerate(prof):
                 tb = bg * cr if ri in (3,4,5) else 0.0
-                sc = (0.0005 * (1.0 - cr)) if ri == 3 else 0.0
-                gr = (0.0007 * (1.0 - cr)) if ri in (3,4,5) else 0.0
+                sc = (0.00055 * (1.0 - cr)) if ri == 3 else 0.0
+                gr = (0.00075 * (1.0 - cr)) if ri in (3,4,5) else 0.0
                 ro = db + gr - tb
-                bv = bm.verts.new((x - nx*ro, yb - ny*ro, zb + sgn*(zf*th*ls + sc) + 0.0010*(tn*tn)*sgn))
+                bv = bm.verts.new((x - nx*ro, yb - ny*ro, zb + sgn*(zf*th*ls + sc) + 0.0012*(tn*tn)*sgn))
                 bv[role_lay] = rv_id; tag_head_weight(bv)
                 rv2.append(bv); ruv2.append((un, uvv))
             grid.append(rv2); uvg.append(ruv2)
@@ -530,24 +590,64 @@ def main():
 
     add_teeth(True); add_teeth(False)
 
-    tt, tb2 = [], []
-    for vi in range(13):
-        vf = vi / 12.0; ty = lip_front_y + 0.015 + 0.026 * vf
-        hw = cut_half_w * 0.50 * (math.sin(math.pi * (0.08 + 0.84 * vf)) ** 0.65)
-        zm = M_Z - 0.0130 + tongue_lift + 0.0042 * math.sin(math.pi * vf); tk = 0.0040 * math.sin(math.pi * (0.05 + 0.90 * vf))
-        rt, rb = [], []
-        for ui in range(17):
-            uf = -1.0 + 2.0 * (ui / 16.0); dm = math.sqrt(max(0.0, 1.0 - uf*uf))
-            gr = -0.0009 * math.exp(-((uf/0.22)**2)) * (1.0 - 0.5*vf)
-            bt = bm.verts.new((M_CX + hw*uf, ty, zm + tk*dm + gr)); bt[role_lay] = 6; tag_head_weight(bt); rt.append(bt)
-            bb = bm.verts.new((M_CX + hw*uf, ty, zm - tk*0.65*dm)); bb[role_lay] = 6; tag_head_weight(bb); rb.append(bb)
-        tt.append(rt); tb2.append(rb)
+    # Full sculpted anatomical 3D tongue + sublingual mouth-floor apron (eliminates black void when mouth opens!)
+    tt, tb2, floor_ring = [], [], []
+    t_nv, t_nu = 16, 20
+    ty_start = lip_front_y + teeth_lower_dy + 0.0022
+    ty_len   = 0.042
+    for vi in range(t_nv + 1):
+        vf = vi / float(t_nv)
+        ty = ty_start + ty_len * vf
+        # Wide organic tongue outline: rounded tip at front, full width filling the lower dental arch, tapering smoothly at throat
+        tip_env = math.pow(max(0.02, math.sin(math.pi * (0.04 + 0.90 * vf))), 0.45)
+        hw = cut_half_w * 0.86 * tip_env * (0.88 + 0.18 * smoothstep(0.15, 0.65, vf))
+        # Realistic arched dorsum: tip rests behind & slightly below lower tooth tips, dorsum curves softly upward inside oral cavity!
+        arch_z = 0.0062 * math.sin(math.pi * math.pow(vf, 0.85)) - 0.0045 * smoothstep(0.68, 1.0, vf)
+        zm = M_Z - 0.0110 + tongue_lift + arch_z
+        tk = 0.0052 * math.pow(max(0.08, math.sin(math.pi * (0.04 + 0.92 * vf))), 0.55)
+        rt, rb, rf = [], [], []
+        for ui in range(t_nu + 1):
+            uf = -1.0 + 2.0 * (ui / float(t_nu))
+            dm = math.sqrt(max(0.0, 1.0 - uf * uf))
+            # Natural central longitudinal sulcus (median groove) along dorsum
+            sulcus = -0.0014 * math.exp(-((uf / 0.24) ** 2)) * math.sin(math.pi * vf)
+            # Soft rounded edge lip at sides of tongue
+            z_top = zm + tk * (0.28 + 0.72 * dm) + sulcus
+            z_bot = zm - tk * (0.35 + 0.55 * dm)
+            # Tip curves slightly upward and back on underside
+            bt = bm.verts.new((M_CX + hw * uf, ty, z_top)); bt[role_lay] = 6; tag_head_weight(bt); rt.append(bt)
+            bb = bm.verts.new((M_CX + hw * uf * 0.96, ty + 0.0010 * (1.0 - vf), z_bot)); bb[role_lay] = 6; tag_head_weight(bb); rb.append(bb)
+            # Sublingual floor-of-mouth apron tucked safely behind the lower jawbone (never pokes through chin groove!)
+            fl_w = cut_half_w * 0.88 * (0.45 + 0.55 * math.sin(math.pi * (0.05 + 0.90 * vf)))
+            fl_y = ty + 0.0070 * (1.0 - 0.7 * vf)
+            bf = bm.verts.new((M_CX + fl_w * uf, fl_y, zm - 0.0055 - 0.0025 * vf)); bf[role_lay] = 6; tag_head_weight(bf); rf.append(bf)
+        tt.append(rt); tb2.append(rb); floor_ring.append(rf)
     tf = []
-    for vi in range(12):
-        for ui in range(16):
-            for q in ((tt[vi][ui], tt[vi][ui+1], tt[vi+1][ui+1], tt[vi+1][ui]), (tb2[vi][ui], tb2[vi+1][ui], tb2[vi+1][ui+1], tb2[vi][ui+1])):
-                try: f = bm.faces.new(q); f.material_index = idx_tongue; f.smooth = True; tf.append(f)
+    for vi in range(t_nv):
+        for ui in range(t_nu):
+            for q in (
+                (tt[vi][ui], tt[vi][ui+1], tt[vi+1][ui+1], tt[vi+1][ui]),
+                (tb2[vi][ui], tb2[vi+1][ui], tb2[vi+1][ui+1], tb2[vi][ui+1]),
+                (floor_ring[vi][ui], floor_ring[vi][ui+1], floor_ring[vi+1][ui+1], floor_ring[vi+1][ui]),
+            ):
+                try:
+                    f = bm.faces.new(q); f.material_index = idx_tongue; f.smooth = True
+                    for l in f.loops:
+                        l[uv_lay].uv = (0.5 + 0.45 * ((l.vert.co.x - M_CX) / max(0.01, cut_half_w)), max(0.0, min(1.0, (l.vert.co.y - ty_start) / ty_len)))
+                    tf.append(f)
                 except ValueError: pass
+    # Stitch smooth rounded lateral rims & rounded front tip between top and bottom tongue surfaces!
+    for vi in range(t_nv):
+        for side_u in (0, t_nu):
+            q = (tt[vi][side_u], tt[vi+1][side_u], tb2[vi+1][side_u], tb2[vi][side_u]) if side_u == t_nu else (tt[vi][side_u], tb2[vi][side_u], tb2[vi+1][side_u], tt[vi+1][side_u])
+            try:
+                f = bm.faces.new(q); f.material_index = idx_tongue; f.smooth = True; tf.append(f)
+            except ValueError: pass
+    for ui in range(t_nu):
+        try:
+            f = bm.faces.new((tt[0][ui], tb2[0][ui], tb2[0][ui+1], tt[0][ui+1]))
+            f.material_index = idx_tongue; f.smooth = True; tf.append(f)
+        except ValueError: pass
     bmesh.ops.recalc_face_normals(bm, faces=tf)
 
     bm.verts.ensure_lookup_table()
@@ -577,7 +677,7 @@ def main():
         if role in (4, 10, 12, 14, 16, 20): return [0.0, 0.0, 0.0, 0.0]
         if role == 7: return [0.0, 0.0, 0.0, 0.05]
         if role == 5: return [0.88, 0.0, 0.0, 0.0]  # lower teeth track lower lip closely!
-        if role == 6: return [0.88, 0.0, 0.0, 0.0]  # tongue tracks lower jaw closely!
+        if role == 6: return [0.85, 0.0, 0.0, 0.0]  # sculpted tongue tracks lower jaw right behind lower teeth!
         dx = co.x - M_CX; dz = co.z - lip_seam_z(co.x)
         seam_corner_taper = smoothstep(0.0, corner_taper_len, dist_inward_from_corner(co.x))
         if role == 3:
